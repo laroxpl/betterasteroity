@@ -4,6 +4,7 @@ const load = @import("load.zig");
 const allocator = std.heap.page_allocator;
 const seed = &@import("gameState.zig").seed;
 
+var debug_mode: bool = false;
 var buttons: [4]Button = undefined;
 var bg_state: BackgroundState = .{};
 const BackgroundState = struct{
@@ -12,15 +13,21 @@ const BackgroundState = struct{
     asteroids: [20]AliveAsteroids = @splat(.{}),
     falling_star_timer: f32 = 0,
     falling_star_when_spawn: f32 = 2,
-    falling_star: std.ArrayList(FallingStar) = .empty,
+    falling_star: std.ArrayList(?FallingStar) = .empty,
 };
 pub fn PreLoad()void{
     buttons[0] = Button.create(.new_game);
+    buttons[0].position = .{.x = 200, .y = 200};
     buttons[1] = Button.create(.load_game);
+    buttons[1].position = .{.x = 200, .y = 300};
     buttons[2] = Button.create(.settings);
+    buttons[2].position = .{.x = 200, .y = 400};
     buttons[3] = Button.create(.quit);
+    buttons[3].position = .{.x = 200, .y = 500};
 }
 pub fn update()!void{
+    debug_mode = true;
+
     bg_state.asteroids_timer += rl.GetFrameTime();
     bg_state.falling_star_timer += rl.GetFrameTime();
     if(bg_state.falling_star_timer >= bg_state.falling_star_when_spawn){
@@ -34,33 +41,18 @@ pub fn update()!void{
         );
     }
     for(0..bg_state.falling_star.items.len)|i|{
-        const fs = &bg_state.falling_star.items[i];
-        try fs.update();
+        if(bg_state.falling_star.items[i])|*fs|{
+            try fs.update();
+            if(fs.shouldDestroy())
+                _ = bg_state.falling_star.orderedRemove(i);
+        }
     }
-    //if(bg_state.falling_star)|*fs|{
-    //    try fs.update(allocator); 
-    //    if(bg_state.falling_star.?.shouldDestroy()){
-    //        std.debug.print("destroyed falling star\n",.{});
-    //        bg_state.falling_star = null;
-    //    }
-    //}else{
-    //    if(bg_state.falling_star_timer >= bg_state.falling_star_when_spawn){
-    //        if(bg_state.falling_star == null){
-    //            bg_state.falling_star_timer = 0;
-    //            bg_state.falling_star_when_spawn = @as(f32, @floatFromInt(seed.random().intRangeAtMost(i8, 2, 3)));
-    //            std.debug.print("created falling star\n",.{});
-    //            bg_state.falling_star = .init(
-    //                seed.random(),
-    //            );
-    //        }
-    //    }
-    //}
-    for(&bg_state.asteroids)|*ast|{
+    for(&bg_state.asteroids, 0..)|*ast, i|{
         if(ast.interface != null){
             if(ast.interface.?.destroy()){
                 ast.data = null;
                 ast.interface = null;
-                break;
+                continue;
             }
             ast.interface.?.update();
         }
@@ -85,13 +77,35 @@ pub fn update()!void{
 pub fn draw()void{
     rl.DrawTextureEx(load.textures.menu_bg, .{.x = 0, .y = 0}, 0, 0.8, rl.WHITE);
     for(0..bg_state.falling_star.items.len)|i|{
-        const fs = bg_state.falling_star.items[i];
-        fs.draw();
+        if(bg_state.falling_star.items[i])|fs|{
+            fs.draw();
+        }
     }
-    for(bg_state.asteroids)|ast|{
-        if(ast.data != null)
+    if(debug_mode){
+        std.debug.print("\x1Bc\n",.{});
+        for(0..bg_state.falling_star.items.len)|i|{
+            if(bg_state.falling_star.items[i])|fs|{
+                std.debug.print(
+                    "falling_star {d}: {any}, {any}\n",
+                    .{i, fs.vector2,
+                        fs.direction}
+                );
+            }
+        }
+    }
+    for(bg_state.asteroids, 0..)|ast, i|{
+        if(ast.data != null){
             ast.interface.?.draw();
+        }
     }
+    //if(debug_mode){
+    //    for(bg_state.asteroids, 0..)|ast, i|{
+    //        if(ast.data == null)
+    //            std.debug.print("ast {d}: empty\n",.{i})
+    //        else
+    //            std.debug.print("asteroid {d}: {any}\n",.{i, ast.data.?.vector2});
+    //    }
+    //}
     for(buttons)|btn|{
         btn.draw();
     }
@@ -400,27 +414,47 @@ const BtnType = enum{
 };
 const Button = struct{
     position: rl.Vector2,
+    size: rl.Vector2,
     hover: bool,
     typ: BtnType,  
+    color: rl.Color,
     pub fn create(t: BtnType)Button{
         return .{
             .position = .{.x = 0, .y = 0},
+            .size = .{.x = 200, .y = 80},
             .hover = false,
             .typ = t,
+            .color = .{.r = 255, .g = 255, .b = 255, .a = 255},
         };
     }
     pub fn update(self: *Button)void{
-        _ = &self;
+        self.hover_over();
     }
     pub fn draw(self: Button)void{
-        switch(self.typ)|t|{
+        switch(self.typ){
             .none => return,
             .new_game =>{
-                rl.DrawTextureEx(load.textures.MenuNewGameBtn);
-            }
+                rl.DrawRectangleV(self.position, self.size, self.color); 
+            },
+            .load_game=>{
+                rl.DrawRectangleV(self.position, self.size, self.color); 
+            },
+            .settings=>{
+                rl.DrawRectangleV(self.position, self.size, self.color); 
+            },
+            .quit=>{
+                rl.DrawRectangleV(self.position, self.size, self.color); 
+            },
+            else => return,
         }
     }
-    pub fn hover_over(self: *Button)bool{
-        _ = &self;
+    fn hover_over(self: *Button)void{
+        const mouse_pos = rl.GetMousePosition();
+        if(mouse_pos.x >= self.position.x and self.position.x + self.size.x > mouse_pos.x
+            and mouse_pos.y >= self.position.y and self.position.y + self.size.y > mouse_pos.y){
+            self.color = rl.YELLOW;
+        }else{
+            self.color = rl.WHITE;
+        }
     }
 };
